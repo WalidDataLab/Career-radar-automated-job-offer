@@ -27,7 +27,8 @@ If the company uses a platform that already has an adapter, adding it is just a 
 | `api.smartrecruiters.com` or "Apply" links to `jobs.smartrecruiters.com/{Company}/…` | `smartrecruiters` |
 | `…myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs` | `workday` |
 | `POST /widgets` and a `phApp` variable in the page | `phenom` |
-| `POST /services/recruiting/v1/jobs` | `sf_csb` (if it answers 401, use `sf_rss`) |
+| `POST /services/recruiting/v1/jobs` | `sf_csb` (if it answers 401, use `sf_html`) |
+| a `/search/?q=…&locationsearch=…` page listing `tr.data-row` rows | `sf_html` |
 | `/search-jobs/results?…` returning `{ results: "<html…>" }` | `talentbrew` |
 | `attrax-vacancy-tile` in the page HTML | `attrax` |
 | `POST /internal-gw/search` | `talentry` |
@@ -44,7 +45,8 @@ Quick check of the response: starts with `{` / `[` → JSON API · `<!DOCTYPE ht
 | `workday` | `api`, `host`, `tenant`, `site`, `locale`, `appliedFacets`, `searchText` | location facet ids are listed in the `facets` part of the response |
 | `phenom` | `api`, `host`, `lang`, `country`, `keywords`, `selected_fields`, `jobPath` | |
 | `sf_csb` | `api`, `host`, `locale`, `location`, `keywords` | |
-| `sf_rss` | `api`, `host`, `locale`, `queries[]` | max 20 results per query → use several queries (`stage Lyon`, `stagiaire Lyon`…) |
+| `sf_html` | `api`, `host`, `locale`, `searches[]` | each search is `{"q": "", "location": "France"}`; reads every page, complete list |
+| `sf_rss` | `api`, `host`, `locale`, `queries[]` | max 20 results per query and relevance-ranked → can miss offers; prefer `sf_html` |
 | `talentbrew` | `api`, `host`, `lang`, `keywords` | location is filtered in the workflow |
 | `attrax` | `api`, `host`, `q` | |
 | `talentry` | `api`, `host`, `keyword` | |

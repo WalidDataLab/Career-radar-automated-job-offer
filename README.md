@@ -53,7 +53,8 @@ flowchart LR
 | `workday` | Workday CXS | JSON | |
 | `phenom` | Phenom People | JSON | Orange, Thales |
 | `sf_csb` | SAP SuccessFactors Career Site Builder | JSON | ENGIE |
-| `sf_rss` | SAP SuccessFactors RSS feed | XML | Renault Trucks (Volvo Group) |
+| `sf_html` | SAP SuccessFactors classic search page | HTML | Renault Trucks (Volvo Group) |
+| `sf_rss` | SAP SuccessFactors RSS feed (max 20 results per query) | XML | |
 | `talentbrew` | Radancy TalentBrew | JSON wrapping HTML | VINCI, Sanofi |
 | `attrax` | Attrax | HTML | Sopra Steria, Accor |
 | `talentry` | Talentry | JSON | SNCF |

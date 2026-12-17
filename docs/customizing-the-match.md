@@ -50,7 +50,7 @@ locationExclude: /(?!)/,   // nothing to exclude
 | `smartrecruiters` | `region` | `Auvergne-Rhône-Alpes` | check the exact label in the API response (`location.region`) — some companies use `Île-de-France`, others `IDF`; or remove `region` to read all of France |
 | `phenom` (Thales) | `keywords` | `Lyon` | `Paris` |
 | `attrax` | `q` | `stage lyon` | `stage paris` |
-| `sf_rss` | `queries` | `stage Lyon`, `stagiaire Saint Priest`… | `stage Paris`, `stagiaire Paris`… |
+| `sf_html` | `searches[].location` | `France` (all offers, filtered locally) | no change needed |
 | `workday` | `appliedFacets.locations` | Lyon facet ids | ids from the `facets` of the response |
 
 ---
@@ -80,10 +80,9 @@ Then, in the sheet, replace the search word `stage` by `alternance`:
 | VINCI, Sanofi (`talentbrew`) | `keywords` | `stage` | `alternance` |
 | SNCF (`talentry`) | `keyword` | `stage` | `alternance` |
 | Sopra Steria, Accor (`attrax`) | `q` | `stage lyon` | `alternance lyon` |
-| Renault Trucks (`sf_rss`) | `queries` | `stage …`, `stagiaire …` | `alternance Lyon`, `alternant Lyon`, `apprentissage Lyon`… |
 | EDF (`edf`) | `contract` | `Stage` | the label shown in edf.fr's contract filter (e.g. `Alternance`) |
 
-SmartRecruiters, Capgemini, Accenture, Talan and ENGIE read all offers and need no change.
+SmartRecruiters, Capgemini, Accenture, Talan, ENGIE and Renault Trucks read all offers and need no change.
 
 **Internship *and* apprenticeship**
 

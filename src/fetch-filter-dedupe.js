@@ -276,6 +276,32 @@ const ADAPTERS = {
     return out;
   },
 
+  // SAP SuccessFactors classic search page (Volvo Group / Renault Trucks) — complete, server-side rendered
+  async sf_html(c) {
+    const out = []; const seen = new Set();
+    for (const s of (c.searches || [{ q: '', location: 'France' }])) {
+      let start = 0;
+      for (let page = 0; page < SETTINGS.maxPages; page++) {
+        const html = await get(`${c.api || c.host + '/search/'}?${qs({ q: s.q || '', locationsearch: s.location || '', locale: c.locale || 'fr_FR', startrow: start })}`, { Accept: 'text/html' }, false);
+        const rows = html.match(/<tr class="data-row[\s\S]*?<\/tr>/g) || [];
+        for (const r of rows) {
+          const a = r.match(/<a[^>]*href="([^"]+)"[^>]*class="jobTitle-link"[^>]*>([\s\S]*?)<\/a>/) || r.match(/<a[^>]*class="jobTitle-link"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+          if (!a) continue;
+          const href = decode(a[1]);
+          const id = (href.match(/\/(\d+)\/?$/) || [])[1] || href;
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const loc = decode((r.match(/<td class="colLocation[^"]*"[^>]*>[\s\S]*?<span class="jobLocation">([\s\S]*?)<\/span>/) || r.match(/<span class="jobLocation">([\s\S]*?)<\/span>/) || [])[1]);
+          out.push({ id, title: decode(a[2]), location: loc, url: c.host + href, posted: decode((r.match(/<span class="jobDate[^"]*">([\s\S]*?)<\/span>/) || [])[1]) });
+        }
+        const total = +((html.match(/(?:sur|of)\s*<b>(\d+)<\/b>/) || [])[1] || 0);
+        start += rows.length;
+        if (!rows.length || start >= total) break;
+      }
+    }
+    return out;
+  },
+
   // Talentry gateway (SNCF)
   async talentry(c) {
     const out = [];
