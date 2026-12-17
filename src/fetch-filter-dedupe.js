@@ -10,6 +10,8 @@
 const SETTINGS = {
   // Lyon metropolitan area (matched on the job location, accents ignored)
   locationRegex: /\b(lyon|villeurbanne|venissieux|saint[- ]?priest|bron|ecully|limonest|dardilly|vaulx[- ]en[- ]velin|caluire|oullins|rillieux|meyzieu|decines|tassin|champagne[- ]au[- ]mont[- ]d.or|marcy[- ]l.etoile|craponne|saint[- ]genis|givors|chassieu|corbas|mions|neuville[- ]sur[- ]saone|genas|saint[- ]fons|pierre[- ]benite|sainte[- ]foy[- ]les[- ]lyon|charbonnieres|francheville|irigny|feyzin|69\d{3})\b|\((69|rhone)\)/i,
+  // locations that don't name a city ("Plusieurs emplacements", "2 sites"…): the description decides
+  ambiguousLocationRegex: /\b(plusieurs (emplacements|sites|lieux|localisations)|multiple locations|\d+ (sites|locations|lieux|emplacements))\b/i,
   // words that make a false Lyon match
   locationExclude: /gare de lyon/i,
   // wanted roles (title): Data Analyst, Business Analyst, BI, Power Platform, automation
@@ -178,8 +180,11 @@ const ADAPTERS = {
   async talentbrew(c) {
     const out = [];
     let pages = 1;
+    // optional facet filters, e.g. region Auvergne-Rhône-Alpes: [{ "id": "3017382-11071625", "type": 3 }]
+    const facetParams = {};
+    (c.facets || []).forEach((f, i) => { facetParams[`FacetFilters[${i}].ID`] = f.id; facetParams[`FacetFilters[${i}].FacetType`] = f.type; facetParams[`FacetFilters[${i}].IsApplied`] = 'true'; });
     for (let page = 1; page <= Math.min(pages, SETTINGS.maxPages); page++) {
-      const url = `${c.api || `${c.host}/${c.lang || 'fr'}/search-jobs/results`}?${qs({ ActiveFacetID: 0, CurrentPage: page, RecordsPerPage: 100, Distance: 50, RadiusUnitType: 0, Keywords: c.keywords || 'stage', Location: '', ShowRadius: 'False', IsPagination: 'True', FacetType: 0, SearchResultsModuleName: 'Search Results', SearchFiltersModuleName: 'Search Filters', SortCriteria: 0, SortDirection: 0, SearchType: 5 })}`;
+      const url = `${c.api || `${c.host}/${c.lang || 'fr'}/search-jobs/results`}?${qs({ ActiveFacetID: 0, CurrentPage: page, RecordsPerPage: 100, Distance: 50, RadiusUnitType: 0, Keywords: c.keywords != null ? c.keywords : 'stage', Location: '', ShowRadius: 'False', IsPagination: 'True', FacetType: 0, SearchResultsModuleName: 'Search Results', SearchFiltersModuleName: 'Search Filters', SortCriteria: 0, SortDirection: 0, SearchType: 5, ...facetParams })}`;
       const r = await get(url, { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' });
       const html = r.results || '';
       pages = +((html.match(/data-total-pages="(\d+)"/) || [])[1] || 1);
@@ -243,15 +248,21 @@ const ADAPTERS = {
 
   // SAP SuccessFactors Career Site Builder JSON (ENGIE)
   async sf_csb(c) {
-    const out = [];
+    const out = []; const seen = new Set();
+    for (const location of (c.locations || [c.location || 'Lyon'])) {
+    let read = 0;
     for (let page = 0; page < SETTINGS.maxPages; page++) {
-      const r = await post(c.api || `${c.host}/services/recruiting/v1/jobs`, { locale: c.locale || 'fr_FR', pageNumber: page, sortBy: 'date', keywords: c.keywords || '', location: c.location || 'Lyon', facetFilters: {}, brand: '', skills: [], categoryId: 0, alertId: '', rcmCandidateId: '' });
+      const r = await post(c.api || `${c.host}/services/recruiting/v1/jobs`, { locale: c.locale || 'fr_FR', pageNumber: page, sortBy: 'date', keywords: c.keywords || '', location, facetFilters: {}, brand: '', skills: [], categoryId: 0, alertId: '', rcmCandidateId: '' });
       const list = r.jobSearchResult || [];
+      read += list.length;
       for (const x of list) {
         const j = x.response || {};
+        if (seen.has(j.id)) continue;
+        seen.add(j.id);
         out.push({ id: j.id, title: j.unifiedStandardTitle, location: (j.jobLocationShort || []).join(' / '), url: `${c.host}/job/${j.urlTitle}/${j.id}-${c.locale || 'fr_FR'}`, posted: j.unifiedStandardStart, contract: (j.filter8 || []).join(' ') });
       }
-      if (!list.length || out.length >= (r.totalJobs || 0)) break;
+      if (!list.length || read >= (r.totalJobs || 0)) break;
+    }
     }
     return out;
   },
@@ -333,6 +344,7 @@ function classify(job) {
   const t = norm(job.title);
   const loc = norm(job.location).replace(SETTINGS.locationExclude, '');
   const inLyon = job.trustLocation || SETTINGS.locationRegex.test(loc);
+  const locAmbiguous = !inLyon && SETTINGS.ambiguousLocationRegex.test(loc);
   const contract = norm(job.contract);
   const titleContract = SETTINGS.contractRegex.test(t);
   const otherContractOnly = SETTINGS.contractExcludeRegex.test(t) && !titleContract;
@@ -341,7 +353,7 @@ function classify(job) {
   const isData = SETTINGS.dataRegex.test(t) && !excluded;
   // a Lyon internship whose title is neutral: its description gets a chance
   const descCandidate = inLyon && isStage && !isData && !excluded;
-  return { inLyon, isStage, isData, excluded, descCandidate, keep: inLyon && isStage && isData };
+  return { inLyon, locAmbiguous, isStage, isData, excluded, descCandidate, keep: inLyon && isStage && isData };
 }
 
 function scoreDescription(text) {
@@ -399,22 +411,30 @@ for (const co of companies) {
       const key = `${co.company}|${j.id}`;
       if (keysThisRun.has(key)) continue;
       const c = classify(j);
+      if (!c.isStage || c.excluded) continue;
+      if (!c.inLyon && !c.locAmbiguous) continue;
       let reason = '';
-      if (!c.keep) {
-        if (!c.descCandidate || seen.has(key)) continue;
-        // title is neutral: score the description (cached by key)
+      if (!c.inLyon || !c.isData) {
+        // read the description: to confirm a vague location and/or to score a neutral title
+        if (seen.has(key)) continue;
         let hit = cache.desc[key];
-        if (!hit) {
-          if (descFetches >= SETTINGS.maxDescFetchPerRun && !(j.description && j.description.length > 200)) continue;
+        if (!hit || (!c.inLyon && hit.ly === undefined)) {
+          const free = j.description && j.description.length > 200;
+          if (!free && descFetches >= SETTINGS.maxDescFetchPerRun) continue;
           try {
-            if (!(j.description && j.description.length > 200)) descFetches++;
-            const sc = scoreDescription(await getDescription(j));
-            hit = cache.desc[key] = { s: sc.score, h: sc.hits, p: sc.pass, t: Date.now() };
+            if (!free) descFetches++;
+            const text = await getDescription(j);
+            const sc = scoreDescription(text);
+            hit = cache.desc[key] = { s: sc.score, h: sc.hits, p: sc.pass, ly: SETTINGS.locationRegex.test(norm(text).replace(SETTINGS.locationExclude, '')), t: Date.now() };
           } catch (e) { descErrors++; continue; }
         }
-        if (!hit.p) continue;
-        reason = `via la description : ${hit.h.join(', ')}`;
-        viaDesc++;
+        if (!c.inLyon && !hit.ly) continue;
+        if (!c.isData) {
+          if (!hit.p) continue;
+          reason = `via la description : ${hit.h.join(', ')}`;
+          viaDesc++;
+        }
+        if (!c.inLyon) reason = (reason ? reason + ' · ' : '') + 'lieu confirmé dans la description';
       }
       keysThisRun.add(key);
       kept++;

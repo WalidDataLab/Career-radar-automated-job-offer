@@ -37,7 +37,7 @@ flowchart LR
 3. **Fetch, filter & dedupe** — for each active company:
    - picks the **adapter** matching its `ats` and fetches the offers (paginated, polite: 2.5 s between calls to the same site, automatic retry on HTTP 429 / 5xx honouring `Retry-After`);
    - normalises every offer to `{ id, title, location, url, posted }`;
-   - keeps offers that are **in the target area**, **internships** (not apprenticeship-only) and **match the wanted roles**;
+   - keeps offers that are **in the target area**, **internships** (not apprenticeship-only) and **match the wanted roles**; when the location is vague ("Plusieurs emplacements"), the description confirms the city;
    - for area internships with a neutral title, reads the **description** and keeps it if its **keyword score** is high enough (results are cached between scheduled runs);
    - drops offers already in `seen_jobs`.
 4. **Build digest email** — one HTML email grouped by company, with a "via la description: SQL, Power BI…" note when an offer passed through scoring, plus a *Sources à vérifier* section for failing sources (health-only alerts are sent once a day).

@@ -41,13 +41,13 @@ Quick check of the response: starts with `{` / `[` → JSON API · `<!DOCTYPE ht
 
 | `ats` | keys | notes |
 |---|---|---|
-| `smartrecruiters` | `api`, `company`, `country`, `region` | `company` = identifier in `jobs.smartrecruiters.com/{company}`; `region` (e.g. `Auvergne-Rhône-Alpes`) filters server-side → one request |
+| `smartrecruiters` | `api`, `company`, `country`, `region` | `company` = identifier in `jobs.smartrecruiters.com/{company}`. Avoid `region`: offers with an empty or differently spelled region (`Rhône Alpes`) are silently dropped by the API |
 | `workday` | `api`, `host`, `tenant`, `site`, `locale`, `appliedFacets`, `searchText` | location facet ids are listed in the `facets` part of the response |
 | `phenom` | `api`, `host`, `lang`, `country`, `keywords`, `selected_fields`, `jobPath` | |
-| `sf_csb` | `api`, `host`, `locale`, `location`, `keywords` | |
+| `sf_csb` | `api`, `host`, `locale`, `locations[]` (or `location`), `keywords` | the location search is literal: list the nearby cities too |
 | `sf_html` | `api`, `host`, `locale`, `searches[]` | each search is `{"q": "", "location": "France"}`; reads every page, complete list |
 | `sf_rss` | `api`, `host`, `locale`, `queries[]` | max 20 results per query and relevance-ranked → can miss offers; prefer `sf_html` |
-| `talentbrew` | `api`, `host`, `lang`, `keywords` | location is filtered in the workflow |
+| `talentbrew` | `api`, `host`, `lang`, `keywords`, `facets[]` | prefer a region facet with an empty keyword, e.g. `"keywords": "", "facets": [{"id": "3017382-11071625", "type": 3}]` (Auvergne-Rhône-Alpes). Facet ids are the `data-id` / `data-facet-type` of the filter checkboxes in the `filters` part of the response. A keyword such as `stage` misses offers whose text doesn't contain it |
 | `attrax` | `api`, `host`, `q` | |
 | `talentry` | `api`, `host`, `keyword` | |
 | `capgemini` | `api`, `location`, `country_code` | |
@@ -83,3 +83,22 @@ Run the workflow and open the last item of *Fetch, filter & dedupe* (`_type: "su
 - `ok: false` → the request failed (`error` says why)
 - `raw: 0` → nothing was read — wrong `api` / `company`, or the site changed
 - `raw` = offers read, `kept` = offers that passed the filters (title or description)
+
+---
+
+## 5. Audit a source (are we missing offers?)
+
+Compare what the adapter returns with what the site publishes, for the same scope:
+
+1. On the site, list every offer of the area with the widest possible query (no keyword, region/city filter only), and keep the internships.
+2. Run the adapter's request and do the same.
+3. Every offer of step 1 must be in step 2.
+
+Gaps found this way so far, and the fix:
+
+| Source | Gap | Fix |
+|---|---|---|
+| SmartRecruiters `region` filter | offers with no region or `Rhône Alpes` instead of `Auvergne-Rhône-Alpes` | read all of France, filter locally |
+| TalentBrew keyword `stage` | internships whose text says `stagiaire` / `internship` only | region facet + empty keyword |
+| SuccessFactors RSS | relevance-ranked, max 20 → some offers never returned | `sf_html` (full search page) |
+| "Plusieurs emplacements", "2 sites" | no city in the location field | the description is read to confirm the city |

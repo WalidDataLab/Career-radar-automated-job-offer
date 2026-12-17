@@ -46,12 +46,13 @@ locationExclude: /(?!)/,   // nothing to exclude
 | `ats` | key | Lyon value | example for Paris |
 |---|---|---|---|
 | `capgemini` | `location` | `Lyon` | `Paris` |
-| `sf_csb` (ENGIE) | `location` | `Lyon` | `Paris` |
-| `smartrecruiters` | `region` | `Auvergne-Rhône-Alpes` | check the exact label in the API response (`location.region`) — some companies use `Île-de-France`, others `IDF`; or remove `region` to read all of France |
+| `smartrecruiters` | — | reads all of France | no change needed |
 | `phenom` (Thales) | `keywords` | `Lyon` | `Paris` |
 | `attrax` | `q` | `stage lyon` | `stage paris` |
 | `sf_html` | `searches[].location` | `France` (all offers, filtered locally) | no change needed |
 | `workday` | `appliedFacets.locations` | Lyon facet ids | ids from the `facets` of the response |
+| `talentbrew` | `facets[].id` | `3017382-11071625` (Auvergne-Rhône-Alpes) | `3017382-3012874` (Île-de-France) |
+| `sf_csb` | `locations` | `Lyon`, `Villeurbanne`, `Pierre-Bénite`… | `Paris`, `Nanterre`, `Issy-les-Moulineaux`… |
 
 ---
 
@@ -77,12 +78,11 @@ Then, in the sheet, replace the search word `stage` by `alternance`:
 | company | key | from | to |
 |---|---|---|---|
 | Orange (`phenom`) | `keywords` | `stage` | `alternance` |
-| VINCI, Sanofi (`talentbrew`) | `keywords` | `stage` | `alternance` |
 | SNCF (`talentry`) | `keyword` | `stage` | `alternance` |
 | Sopra Steria, Accor (`attrax`) | `q` | `stage lyon` | `alternance lyon` |
 | EDF (`edf`) | `contract` | `Stage` | the label shown in edf.fr's contract filter (e.g. `Alternance`) |
 
-SmartRecruiters, Capgemini, Accenture, Talan, ENGIE and Renault Trucks read all offers and need no change.
+SmartRecruiters, Capgemini, Accenture, Talan, ENGIE, VINCI, Sanofi and Renault Trucks read all offers of the area and need no change.
 
 **Internship *and* apprenticeship**
 
