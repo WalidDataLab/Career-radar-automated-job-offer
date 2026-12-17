@@ -114,7 +114,7 @@ const ADAPTERS = {
     for (let page = 1; page <= SETTINGS.maxPages; page++) {
       const r = await get(`${c.api || 'https://cg-jobstream-api.azurewebsites.net/api/job-search'}?${qs({ location: c.location || 'Lyon', country_code: c.country_code || 'fr-fr', size: 100, page })}`);
       const data = r.data || [];
-      for (const j of data) out.push({ id: j.id, title: j.title, location: j.location, url: j.apply_job_url, posted: j.updated_at || j.indexed_at, contract: j.contract_type, trustLocation: true, description: j.description_stripped || decode(j.description) });
+      for (const j of data) out.push({ id: j.id, title: j.title, location: j.location, url: (j.ref && j.source) ? `https://www.capgemini.com/${c.country_code || 'fr-fr'}/jobs/${j.ref}+${String(j.source).toLowerCase()}` : j.apply_job_url, posted: j.updated_at || j.indexed_at, contract: j.contract_type, trustLocation: true, description: j.description_stripped || decode(j.description) });
       if (data.length < 100) break;
     }
     return out;
