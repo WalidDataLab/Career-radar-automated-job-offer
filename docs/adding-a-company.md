@@ -98,7 +98,7 @@ Gaps found this way so far, and the fix:
 
 | Source | Gap | Fix |
 |---|---|---|
-| SmartRecruiters `region` filter | offers with no region or `Rhône Alpes` instead of `Auvergne-Rhône-Alpes` | read all of France, filter locally |
+| SmartRecruiters `region` filter | offers with no region or `Rhône Alpes` instead of `Auvergne-Rhône-Alpes`. Tested alternative `region=Rhône Alpes` + `q=Lyon`: 55 requests instead of 86, but still missed 15 Lyon-area offers (no region, city = Villeurbanne, Feyzin…). `city` is exact and single-valued (one request per city) | read all of France, filter locally; 0.5 s pace for this API |
 | TalentBrew keyword `stage` | internships whose text says `stagiaire` / `internship` only | region facet + empty keyword |
 | SuccessFactors RSS | relevance-ranked, max 20 → some offers never returned | `sf_html` (full search page) |
 | "Plusieurs emplacements", "2 sites" | no city in the location field | the description is read to confirm the city |

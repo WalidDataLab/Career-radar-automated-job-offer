@@ -49,6 +49,8 @@ const SETTINGS = {
   maxDescFetchPerRun: 30,   // page fetches per run (descriptions already read are cached)
   // politeness: minimum pause between two requests to the same site, and retry waits
   minGapMs: 2500,
+  // faster pace for sites tested to accept it (72 requests with no pause: no HTTP 429)
+  hostGapMs: { 'api.smartrecruiters.com': 500 },
   retryWaitsMs: [10000, 30000, 60000],
   userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
 };
@@ -84,7 +86,8 @@ async function request(opts) {
   const host = (String(opts.url).match(/^https?:\/\/([^/]+)/) || [])[1] || '';
   const waits = SETTINGS.retryWaitsMs;
   for (let attempt = 0; ; attempt++) {
-    const gap = SETTINGS.minGapMs - (Date.now() - (lastCall[host] || 0));
+    const minGap = SETTINGS.hostGapMs && SETTINGS.hostGapMs[host] != null ? SETTINGS.hostGapMs[host] : SETTINGS.minGapMs;
+    const gap = minGap - (Date.now() - (lastCall[host] || 0));
     if (gap > 0) await sleep(gap);
     lastCall[host] = Date.now();
     try {

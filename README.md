@@ -35,7 +35,7 @@ flowchart LR
 1. **Read companies** — one row per company: `company`, `ats`, `config` (JSON), `careers_url`, `active`.
 2. **Read seen_jobs** — every offer already emailed (the workflow's memory).
 3. **Fetch, filter & dedupe** — for each active company:
-   - picks the **adapter** matching its `ats` and fetches the offers (paginated, polite: 2.5 s between calls to the same site, automatic retry on HTTP 429 / 5xx honouring `Retry-After`);
+   - picks the **adapter** matching its `ats` and fetches the offers (paginated, polite: 2.5 s between calls to the same site — 0.5 s for the SmartRecruiters public API, tested without rate limiting — automatic retry on HTTP 429 / 5xx honouring `Retry-After`);
    - normalises every offer to `{ id, title, location, url, posted }`;
    - keeps offers that are **in the target area**, **internships** (not apprenticeship-only) and **match the wanted roles**; when the location is vague ("Plusieurs emplacements"), the description confirms the city;
    - for area internships with a neutral title, reads the **description** and keeps it if its **keyword score** is high enough (results are cached between scheduled runs);
