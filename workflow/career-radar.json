@@ -1,0 +1,349 @@
+{
+  "name": "career-radar",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 1,7,13,19 * * *"
+            }
+          ]
+        }
+      },
+      "id": "121c8dbb-a90b-438b-b26d-783a90e5a6d6",
+      "name": "Every 6 hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "9ce4b294-2b1d-4e53-a4dd-a77569d5dcc0",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "companies"
+        },
+        "options": {}
+      },
+      "id": "66df14a6-de62-4d24-aea9-69519400fc80",
+      "name": "Read companies",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        240,
+        100
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "seen_jobs"
+        },
+        "options": {}
+      },
+      "id": "052fb9d2-eb93-4a2f-a7d3-f9ab0798282c",
+      "name": "Read seen_jobs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        480,
+        100
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// =====================================================================\n//  career-radar — fetch + filter + dedupe (n8n Code node)\n//  One adapter per job-site technology. A company = one row in the\n//  \"companies\" sheet: company | ats | config (JSON) | careers_url | active\n//  config.api = the endpoint URL (without query string). If empty, the\n//  adapter falls back to its built-in default.\n// =====================================================================\n\n// ---------- SETTINGS (edit here) ----------\nconst SETTINGS = {\n  // Lyon metropolitan area (matched on the job location, accents ignored)\n  locationRegex: /\\b(lyon|villeurbanne|venissieux|saint[- ]?priest|bron|ecully|limonest|dardilly|vaulx[- ]en[- ]velin|caluire|oullins|rillieux|meyzieu|decines|tassin|champagne[- ]au[- ]mont[- ]d.or|marcy[- ]l.etoile|craponne|saint[- ]genis|givors|chassieu|corbas|mions|neuville[- ]sur[- ]saone|genas|saint[- ]fons|pierre[- ]benite|sainte[- ]foy[- ]les[- ]lyon|charbonnieres|francheville|irigny|feyzin|69\\d{3})\\b|\\((69|rhone)\\)/i,\n  // words that make a false Lyon match\n  locationExclude: /gare de lyon/i,\n  // wanted roles (title): Data Analyst, Business Analyst, BI, Power Platform, automation\n  dataRegex: /\\b(data ?analy\\w*|analyste?s? (de |des )?donnees|analyses? (de |des )?donnees|business ?analy\\w*|analyste (business|fonctionnel\\w*|bi|decisionnel\\w*|reporting)|business intelligence|bi|decisionnel\\w*|power ?(bi|platform|apps?|automate)|tableau|qlik|looker|reporting|dashboards?|tableaux? de bord|dataviz|data ?visuali[sz]ation|automation|automatisation|hyper ?automation|rpa)\\b/i,\n  // titles to drop even if they match: data science / ML, security\n  excludeRegex: /\\b(data ?scien\\w*|machine learning|deep learning|soc|cyber\\w*|pentest\\w*)\\b/i,\n  // ...unless the title also clearly names a wanted role (\"Data Analyst / Data Scientist\")\n  keepAnywayRegex: /\\b(data ?analy\\w*|business ?analy\\w*|business intelligence|power ?(bi|platform))\\b/i,\n  // wanted contract — matched on the title AND on the site's own contract field\n  contractRegex: /\\b(stage|stagiaire|intern|internship|fin d.etudes|pfe)\\b/i,\n  // contract to drop when it's the only one named in the title (e.g. \"Alternance - …\")\n  contractExcludeRegex: /\\b(alternan\\w*|apprenti\\w*|apprentissage|work[- ]?study)\\b/i,\n  maxPages: 15,\n  // description scoring — only for Lyon internships whose TITLE didn't match the wanted roles\n  descTerms: [\n    // BI tools — strongest signal\n    ['Power BI', /\\bpower ?bi\\b/i, 1.5], ['SQL', /\\bsql\\b/i, 1.5],\n    ['Qlik', /\\bqlik\\w*/i, 1], ['Tableau', /\\bTableau\\b(?!\\s+de\\s+bord)/, 1], ['Looker', /\\blooker\\b/i, 1],\n    ['DAX', /\\bDAX\\b/, 1], ['Power Query', /\\bpower ?query\\b/i, 1],\n    // Power Platform\n    ['Power Automate', /\\bpower ?automate\\b/i, 1], ['Power Apps', /\\bpower ?apps?\\b/i, 1],\n    // BI activity keywords\n    ['reporting', /\\breporting\\b/i, 1], ['tableaux de bord', /\\b(tableaux? de bord|dashboards?)\\b/i, 1],\n    ['dataviz', /\\b(dataviz|data ?visuali[sz]ation)\\b/i, 1],\n    // common everywhere (also in engineering) — weak signal\n    ['Excel', /\\bexcel\\b/i, 0.5], ['Python', /\\bpython\\b/i, 0.5], ['VBA', /\\bvba\\b/i, 0.5],\n    ['automatisation', /\\b(automati[sz]ation|automation|automatiser|rpa)\\b/i, 0.5], ['KPI', /\\bkpis?\\b/i, 0.5],\n  ],\n  descMinScore: 2.5,\n  // true = the description must also mention a BI tool/keyword (SQL, Power BI, Qlik, Tableau,\n  // Looker, DAX, Power Query, reporting, tableaux de bord, dataviz). Avoids \"Excel + Python\"\n  // engineering internships. false = only the score counts.\n  descRequireBI: false,\n  descBIAnchors: ['SQL', 'Power BI', 'Qlik', 'Tableau', 'Looker', 'DAX', 'Power Query', 'reporting', 'tableaux de bord', 'dataviz'],\n  maxDescFetchPerRun: 30,   // page fetches per run (descriptions already read are cached)\n  // politeness: minimum pause between two requests to the same site, and retry waits\n  minGapMs: 2500,\n  retryWaitsMs: [10000, 30000, 60000],\n  userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',\n};\n\n// ---------- helpers ----------\n// n8n's built-in HTTP helper; falls back to fetch if the Code sandbox doesn't expose it\nconst helpers = (this && this.helpers && typeof this.helpers.httpRequest === 'function') ? this.helpers : {\n  async httpRequest(o) {\n    const r = await fetch(o.url, { method: o.method || 'GET', headers: o.headers || {}, body: o.body == null ? undefined : (typeof o.body === 'object' ? JSON.stringify(o.body) : o.body) });\n    const t = await r.text();\n    if (!r.ok) throw new Error(`HTTP ${r.status} ${o.url}`);\n    if (o.json) { try { return JSON.parse(t); } catch (e) { return t; } }\n    return t;\n  },\n};\nconst UA = { 'User-Agent': SETTINGS.userAgent, 'Accept-Language': 'fr-FR,fr;q=0.9,en;q=0.8' };\nconst norm = (s) => String(s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[’']/g, \"'\");\nconst qs = (o) => Object.entries(o).map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');\nconst parseMaybe = (r) => { if (typeof r === 'string') { try { return JSON.parse(r); } catch (e) { return r; } } return r; };\nconst decode = (s) => String(s || '')\n  .replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, '$1')\n  .replace(/&#x([0-9a-f]+);/gi, (m, h) => String.fromCharCode(parseInt(h, 16)))\n  .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '\"')\n  .replace(/&#0?39;|&#x27;|&apos;/g, \"'\").replace(/&nbsp;/g, ' ')\n  .replace(/&#(\\d+);/g, (m, d) => String.fromCharCode(+d))\n  .replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\n\n// polite requests: a pause between two calls to the same site, and retries on\n// rate limits / temporary errors (429, 502, 503, 504), honouring Retry-After\nconst sleep = (ms) => (typeof setTimeout === 'function' ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());\nconst lastCall = {};\nasync function request(opts) {\n  const host = (String(opts.url).match(/^https?:\\/\\/([^/]+)/) || [])[1] || '';\n  const waits = SETTINGS.retryWaitsMs;\n  for (let attempt = 0; ; attempt++) {\n    const gap = SETTINGS.minGapMs - (Date.now() - (lastCall[host] || 0));\n    if (gap > 0) await sleep(gap);\n    lastCall[host] = Date.now();\n    try {\n      return await helpers.httpRequest(opts);\n    } catch (e) {\n      const status = (e && (e.httpCode || (e.response && e.response.status) || e.statusCode)) || ((String(e && e.message).match(/\\b(429|50[234])\\b/) || [])[1]);\n      if (!/^(429|502|503|504)$/.test(String(status)) || attempt >= waits.length) throw e;\n      const ra = e && e.response && e.response.headers && +e.response.headers['retry-after'];\n      await sleep(ra ? Math.min(ra, 120) * 1000 : waits[attempt]);\n    }\n  }\n}\n\nasync function get(url, headers = {}, json = true) {\n  const r = await request({ method: 'GET', url, headers: { ...UA, ...headers }, json });\n  return json ? parseMaybe(r) : String(r);\n}\nasync function post(url, body, headers = {}, json = true) {\n  const r = await request({ method: 'POST', url, body, headers: { ...UA, 'Content-Type': 'application/json', Accept: 'application/json', ...headers }, json });\n  return parseMaybe(r);\n}\n\n// every adapter returns [{ id, title, location, url, posted, contract (the site's own contract text), trustLocation, description?, detailUrl? }]\nconst ADAPTERS = {\n\n  // Capgemini own API (server-side location filter)\n  async capgemini(c) {\n    const out = [];\n    for (let page = 1; page <= SETTINGS.maxPages; page++) {\n      const r = await get(`${c.api || 'https://cg-jobstream-api.azurewebsites.net/api/job-search'}?${qs({ location: c.location || 'Lyon', country_code: c.country_code || 'fr-fr', size: 100, page })}`);\n      const data = r.data || [];\n      for (const j of data) out.push({ id: j.id, title: j.title, location: j.location, url: j.apply_job_url, posted: j.updated_at || j.indexed_at, contract: j.contract_type, trustLocation: true, description: j.description_stripped || decode(j.description) });\n      if (data.length < 100) break;\n    }\n    return out;\n  },\n\n  // Phenom People sites (Orange, Thales)\n  async phenom(c) {\n    const out = [];\n    for (let from = 0, page = 0; page < SETTINGS.maxPages; page++, from += 100) {\n      const body = { lang: c.lang || 'fr_fr', deviceType: 'desktop', country: c.country || 'fr', pageName: 'search-results', ddoKey: 'refineSearch', sortBy: 'Most recent', subsearch: '', from, jobs: true, counts: false, all_fields: [], size: 100, clearAll: false, jdsource: 'facets', isSliderEnable: false, pageId: 'page20', siteType: 'external', keywords: c.keywords || 'stage', global: true, selected_fields: c.selected_fields || {}, locationData: {} };\n      const r = await post(c.api || c.host + '/widgets', body);\n      const rs = r.refineSearch || {};\n      const jobs = (rs.data && rs.data.jobs) || [];\n      for (const j of jobs) {\n        const locs = (j.multi_location && j.multi_location.length ? j.multi_location : [j.location || j.cityStateCountry || j.city]).join(' / ');\n        out.push({ id: j.jobId, title: j.title, location: locs, url: `${c.host}${c.jobPath || '/fr/fr/job/'}${j.jobId}`, posted: j.postedDate || j.dateCreated, contract: j.contractType, description: [j.descriptionTeaser, (j.ml_skills || []).join(', ')].join(' '), detailUrl: `${c.host}${c.jobPath || '/fr/fr/job/'}${j.jobId}`, detailRaw: true, detailPick: (html) => { const m = String(html).match(/\"description\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"/); try { return m ? JSON.parse('\"' + m[1] + '\"') : ''; } catch (e) { return ''; } } });\n      }\n      if (!jobs.length || from + 100 >= (rs.totalHits || 0)) break;\n    }\n    return out;\n  },\n\n  // Workday CXS API (Sanofi) — location filtered server-side by facet ids\n  async workday(c) {\n    const out = [];\n    const api = c.api || `${c.host}/wday/cxs/${c.tenant}/${c.site}/jobs`;\n    for (let offset = 0, page = 0; page < SETTINGS.maxPages; page++, offset += 20) {\n      const r = await post(api, { appliedFacets: c.appliedFacets || {}, limit: 20, offset, searchText: c.searchText || '' });\n      const list = r.jobPostings || [];\n      for (const j of list) out.push({ id: (j.bulletFields && j.bulletFields[0]) || j.externalPath, title: j.title, location: j.locationsText, url: `${c.host}/${c.locale || 'fr-FR'}/${c.site}${j.externalPath}`, posted: j.postedOn, contract: (j.bulletFields || []).join(' '), trustLocation: !!(c.appliedFacets && Object.keys(c.appliedFacets).length), detailUrl: `${c.host}/wday/cxs/${c.tenant}/${c.site}${j.externalPath}`, detailPick: (d) => d && d.jobPostingInfo && d.jobPostingInfo.jobDescription });\n      if (list.length < 20) break;\n    }\n    return out;\n  },\n\n  // Attrax career sites (Sopra Steria, Accor) — HTML tiles\n  async attrax(c) {\n    const out = []; const seen = new Set();\n    for (let page = 1; page <= SETTINGS.maxPages; page++) {\n      const html = await get(`${c.api || c.host + (c.path || '/jobs')}?${qs({ q: c.q || 'stage lyon', page })}`, { Accept: 'text/html' }, false);\n      const tiles = html.split(/<div class=\"attrax-vacancy-tile[ \"]/).slice(1);\n      let added = 0;\n      for (const t of tiles) {\n        const id = (t.match(/data-jobid=\"(\\d+)\"/) || [])[1];\n        const a = t.match(/<a[^>]*class=\"attrax-vacancy-tile__title[^\"]*\"[^>]*href=\"([^\"]+)\"[^>]*>([\\s\\S]*?)<\\/a>/);\n        if (!id || !a || seen.has(id)) continue;\n        seen.add(id); added++;\n        const loc = (t.match(/attrax-vacancy-tile__location-freetext[\\s\\S]*?attrax-vacancy-tile__item-value\">([\\s\\S]*?)<\\/p>/) || [])[1];\n        const classes = (t.match(/^([^\"]*)\"/) || [])[1] || '';\n        const locText = decode(loc);\n        const parts = locText.split(',').map(s => s.trim());\n        const city = parts.length >= 2 ? parts[parts.length - 2] : locText; // \"Hotel, City, Country\"\n        out.push({ id, title: decode(a[2]), location: city, url: c.host + a[1], posted: null, contract: classes.replace(/attrax-vacancy-tile--/g, ' ') });\n      }\n      if (!added) break;\n    }\n    return out;\n  },\n\n  // Radancy TalentBrew (VINCI) — JSON wrapping HTML\n  async talentbrew(c) {\n    const out = [];\n    let pages = 1;\n    for (let page = 1; page <= Math.min(pages, SETTINGS.maxPages); page++) {\n      const url = `${c.api || `${c.host}/${c.lang || 'fr'}/search-jobs/results`}?${qs({ ActiveFacetID: 0, CurrentPage: page, RecordsPerPage: 100, Distance: 50, RadiusUnitType: 0, Keywords: c.keywords || 'stage', Location: '', ShowRadius: 'False', IsPagination: 'True', FacetType: 0, SearchResultsModuleName: 'Search Results', SearchFiltersModuleName: 'Search Filters', SortCriteria: 0, SortDirection: 0, SearchType: 5 })}`;\n      const r = await get(url, { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' });\n      const html = r.results || '';\n      pages = +((html.match(/data-total-pages=\"(\\d+)\"/) || [])[1] || 1);\n      // one <a data-job-id> per offer; title in a \"...jobtitle\" span (VINCI) or an <h2> (Sanofi)\n      const re = /<a\\b[^>]*href=\"([^\"]+)\"[^>]*data-job-id=\"(\\d+)\"[^>]*>([\\s\\S]*?)<\\/a>/g;\n      let m;\n      while ((m = re.exec(html))) {\n        const inner = m[3];\n        const title = decode((inner.match(/class=\"[^\"]*jobtitle[^\"]*\"[^>]*>([\\s\\S]*?)<\\/span>/) || inner.match(/<h[23][^>]*>([\\s\\S]*?)<\\/h[23]>/) || [])[1]);\n        const loc = decode((inner.match(/class=\"[^\"]*job-location[^\"]*\"[^>]*>([\\s\\S]*?)<\\/span>/) || [])[1]).replace(/^(site|lieu|location)\\s*:\\s*/i, '');\n        const type = decode((inner.match(/link-job-type\">([\\s\\S]*?)<\\/span>/) || [])[1]);\n        if (title) out.push({ id: m[2], title, location: loc, url: c.host + m[1], posted: null, contract: type });\n      }\n    }\n    return out;\n  },\n\n  // Accenture own search API (multipart form)\n  async accenture(c) {\n    const out = [];\n    for (let start = 0, page = 0; page < SETTINGS.maxPages; page++, start += 100) {\n      const fields = { startIndex: start, maxResultSize: 100, jobKeyword: c.keyword || '', jobCountry: c.country || 'France', jobLanguage: c.lang || 'fr-fr', countrySite: c.site || 'fr-fr', sortBy: 1, searchType: 'vectorSearch', enableQueryBoost: true, minScore: 0.6, getFeedbackJudgmentEnabled: true, useCleanEmbedding: true, score: true, totalHits: true, debugQuery: false, jobFilters: '[]' };\n      const boundary = '----n8nBoundary' + Date.now();\n      const body = Object.entries(fields).map(([k, v]) => `--${boundary}\\r\\nContent-Disposition: form-data; name=\"${k}\"\\r\\n\\r\\n${v}\\r\\n`).join('') + `--${boundary}--\\r\\n`;\n      const r = parseMaybe(await request({ method: 'POST', url: c.api || 'https://www.accenture.com/api/accenture/elastic/findjobs', body, headers: { ...UA, 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'CSRF-Token': '', Accept: 'application/json' }, json: false }));\n      const data = r.data || [];\n      for (const j of data) out.push({ id: j.requisitionId || j.guid, title: j.title, location: (j.location || []).join(' / '), url: String(j.jobDetailUrl || '').replace('{0}', c.site || 'fr-fr'), posted: j.updateDate, contract: j.employeeType, description: [j.jobDescriptionClean, j.qualificationClean].join(' ') });\n      const total = (r.totalHits && +r.totalHits.total) || 0;\n      if (!data.length || start + 100 >= total) break;\n    }\n    return out;\n  },\n\n  // SmartRecruiters public API (Devoteam, Alten, Eurofins, Egis, Assystem, Artelia)\n  async smartrecruiters(c) {\n    const out = [];\n    for (let offset = 0, page = 0; page < SETTINGS.maxPages; page++, offset += 100) {\n      const r = await get(`${c.api || `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(c.company)}/postings`}?${qs({ country: c.country || 'fr', ...(c.region ? { region: c.region } : {}), limit: 100, offset })}`);\n      const list = r.content || [];\n      for (const p of list) {\n        out.push({ id: p.id, title: p.name, location: (p.location && (p.location.city || p.location.fullLocation)) || '', url: `https://jobs.smartrecruiters.com/${c.company}/${p.id}`, posted: p.releasedDate, contract: [p.experienceLevel && p.experienceLevel.id, p.typeOfEmployment && p.typeOfEmployment.id, p.typeOfEmployment && p.typeOfEmployment.label].join(' '), detailUrl: `${c.api || `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(c.company)}/postings`}/${p.id}`, detailPick: (d) => d && d.jobAd && d.jobAd.sections && Object.values(d.jobAd.sections).map((x) => x && x.text).join(' ') });\n      }\n      if (offset + 100 >= (r.totalFound || 0)) break;\n    }\n    return out;\n  },\n\n  // Talan own API (single call, all jobs)\n  async talan(c) {\n    const r = await get(`${c.api || 'https://www.talan.com/api/jobs'}?lang=${c.lang || 'fr'}`);\n    const list = Array.isArray(r) ? r : [];\n    return list.filter(j => !c.country || (j.location && j.location.country === c.country)).map(j => ({ id: j.id, title: j.title, location: (j.location && j.location.city) || '', url: (c.jobUrl || 'https://www.talan.com/france/fr/careers/offers/detail/{id}').replace('{id}', j.id), posted: j.publishedAt, contract: [j.internship ? 'internship' : '', j.contractType && j.contractType.label].join(' ') }));\n  },\n\n  // EDF own API (contract filtered server-side)\n  async edf(c) {\n    const body = { size: 500, from: 0, contract_type: [c.contract || 'Stage'], fields: ['jobname', 'id', 'reference', 'contract_type', 'city_name', 'dep_name', 'offer_url', 'modification_date'], sort: { attribute: 'modification_date', order: 'desc' } };\n    const r = await post(c.api || 'https://gao11xlnx3.execute-api.eu-west-1.amazonaws.com/prod/offers', body, { 'x-api-key': c.apiKey });\n    return (r.results || []).map(o => ({ id: o.id, title: o.jobname, location: `${o.city_name || ''} (${o.dep_name || ''})`, url: o.offer_url || `https://www.edf.fr/edf-recrute/offre/detail/${o.id}`, posted: o.modification_date, contract: o.contract_type }));\n  },\n\n  // SAP SuccessFactors Career Site Builder JSON (ENGIE)\n  async sf_csb(c) {\n    const out = [];\n    for (let page = 0; page < SETTINGS.maxPages; page++) {\n      const r = await post(c.api || `${c.host}/services/recruiting/v1/jobs`, { locale: c.locale || 'fr_FR', pageNumber: page, sortBy: 'date', keywords: c.keywords || '', location: c.location || 'Lyon', facetFilters: {}, brand: '', skills: [], categoryId: 0, alertId: '', rcmCandidateId: '' });\n      const list = r.jobSearchResult || [];\n      for (const x of list) {\n        const j = x.response || {};\n        out.push({ id: j.id, title: j.unifiedStandardTitle, location: (j.jobLocationShort || []).join(' / '), url: `${c.host}/job/${j.urlTitle}/${j.id}-${c.locale || 'fr_FR'}`, posted: j.unifiedStandardStart, contract: (j.filter8 || []).join(' ') });\n      }\n      if (!list.length || out.length >= (r.totalJobs || 0)) break;\n    }\n    return out;\n  },\n\n  // SAP SuccessFactors RSS feed (Volvo Group / Renault Trucks) — max 20 items per query\n  async sf_rss(c) {\n    const out = []; const seen = new Set();\n    for (const q of (c.queries || ['stage Lyon'])) {\n      const xml = await get(`${c.api || c.host + '/services/rss/job/'}?${qs({ locale: c.locale || 'fr_FR', keywords: q })}`, { Accept: 'application/rss+xml' }, false);\n      const items = xml.split('<item>').slice(1);\n      for (const it of items) {\n        const rawTitle = decode((it.match(/<title>([\\s\\S]*?)<\\/title>/) || [])[1]);\n        const link = decode((it.match(/<link>([\\s\\S]*?)<\\/link>/) || [])[1]);\n        if (!link || seen.has(link)) continue;\n        seen.add(link);\n        const loc = (rawTitle.match(/\\(([^()]*)\\)\\s*$/) || [])[1] || '';\n        const title = rawTitle.replace(/\\s*\\([^()]*\\)\\s*$/, '');\n        const id = (link.match(/\\/(\\d+)\\/?(\\?|$)/) || [])[1] || link;\n        out.push({ id, title, location: loc, url: link, posted: decode((it.match(/<pubDate>([\\s\\S]*?)<\\/pubDate>/) || [])[1]), description: decode((it.match(/<description>([\\s\\S]*?)<\\/description>/) || [])[1]) });\n      }\n    }\n    return out;\n  },\n\n  // Talentry gateway (SNCF)\n  async talentry(c) {\n    const out = [];\n    for (let page = 1; page <= SETTINGS.maxPages; page++) {\n      const r = await post(c.api || `${c.host}/internal-gw/search`, { facets: { job: [c.keyword || 'stage'] }, currentPage: page, loadOffers: true });\n      const jobs = (r.jobs && r.jobs.offers) || [];\n      for (const o of jobs) {\n        out.push({ id: o.id, title: o.title, location: o.location, url: `${c.host}/nos-offres/${o.id}`, posted: o.publicationDate, contract: (o.customTags || []).map((t) => t.value).join(' ') });\n      }\n      const size = (r.jobs && r.jobs.pageSize) || 20;\n      if (jobs.length < size) break;\n    }\n    return out;\n  },\n\n  // CGI (Njoyn) — classic server-rendered list; kept for when the site answers again\n  async njoyn(c) {\n    const html = await get(`${c.api || c.host + '/corp/xweb/xweb.asp'}?${qs({ CLID: c.clid, page: 'joblisting', CountryID: 'FR', lang: 2, CityID: c.city || 'Lyon', RPP: 1000 })}`, { Accept: 'text/html' }, false);\n    const out = [];\n    const re = /<a[^>]+href=\"([^\"]*page=jobdetails[^\"]*JobID=([^\"&]+)[^\"]*)\"[^>]*>([\\s\\S]*?)<\\/a>/gi;\n    let m;\n    while ((m = re.exec(html))) out.push({ id: m[2], title: decode(m[3]), location: c.city || 'Lyon', url: m[1].startsWith('http') ? decode(m[1]) : `${c.host}/corp/xweb/${decode(m[1])}`, posted: null, trustLocation: true });\n    return out;\n  },\n};\n\n// ---------- filter ----------\nfunction classify(job) {\n  const t = norm(job.title);\n  const loc = norm(job.location).replace(SETTINGS.locationExclude, '');\n  const inLyon = job.trustLocation || SETTINGS.locationRegex.test(loc);\n  const contract = norm(job.contract);\n  const titleContract = SETTINGS.contractRegex.test(t);\n  const otherContractOnly = SETTINGS.contractExcludeRegex.test(t) && !titleContract;\n  const isStage = (titleContract || SETTINGS.contractRegex.test(contract)) && !otherContractOnly;\n  const excluded = SETTINGS.excludeRegex.test(t) && !SETTINGS.keepAnywayRegex.test(t);\n  const isData = SETTINGS.dataRegex.test(t) && !excluded;\n  // a Lyon internship whose title is neutral: its description gets a chance\n  const descCandidate = inLyon && isStage && !isData && !excluded;\n  return { inLyon, isStage, isData, excluded, descCandidate, keep: inLyon && isStage && isData };\n}\n\nfunction scoreDescription(text) {\n  const d = norm(text);\n  let score = 0; const hits = [];\n  for (const [name, re, pts] of SETTINGS.descTerms) if (re.test(d)) { score += pts; hits.push(name); }\n  const anchored = hits.some((h) => SETTINGS.descBIAnchors.includes(h));\n  return { score, hits, pass: score >= SETTINGS.descMinScore && (!SETTINGS.descRequireBI || anchored) };\n}\n\nasync function getDescription(job) {\n  if (job.description && job.description.length > 200) return job.description;\n  if (job.detailUrl) {\n    const d = job.detailRaw ? await get(job.detailUrl, { Accept: 'text/html' }, false) : await get(job.detailUrl);\n    const txt = job.detailPick ? job.detailPick(d) : d;\n    return decode(typeof txt === 'string' ? txt : JSON.stringify(txt || ''));\n  }\n  if (!job.url) return job.description || '';\n  const html = await get(job.url, { Accept: 'text/html' }, false);\n  return decode(String(html).replace(/<script[\\s\\S]*?<\\/script>|<style[\\s\\S]*?<\\/style>/gi, ' '));\n}\n\n\n// ---------- main ----------\nconst companies = $('Read companies').all().map(i => i.json)\n  .filter(r => r.company && r.ats && !['false', '0', 'no', 'non'].includes(String(r.active).trim().toLowerCase()));\nconst seenRows = $('Read seen_jobs').all().map(i => i.json).filter(r => r.key);\nconst seen = new Set(seenRows.map(r => String(r.key)));\nconst seedMode = seenRows.length === 0;          // first run: fill the sheet, no email\nconst now = new Date().toISOString();\n\nconst newJobs = [];\nconst health = [];\n// description cache (kept between scheduled runs; manual test runs don't save it)\nlet cache = {};\ntry { cache = $getWorkflowStaticData('global'); } catch (e) { cache = {}; }\ncache.desc = cache.desc || {};\nconst DAY = 864e5;\nfor (const k of Object.keys(cache.desc)) if (Date.now() - (cache.desc[k].t || 0) > 60 * DAY) delete cache.desc[k];\nlet descFetches = 0;\n\nfor (const co of companies) {\n  let cfg = {};\n  try { cfg = typeof co.config === 'object' ? co.config : JSON.parse(co.config || '{}'); }\n  catch (e) { health.push({ company: co.company, ok: false, raw: 0, kept: 0, error: 'config JSON invalide' }); continue; }\n  const adapter = ADAPTERS[String(co.ats).trim()];\n  if (!adapter) { health.push({ company: co.company, ok: false, raw: 0, kept: 0, error: 'adapter inconnu : ' + co.ats }); continue; }\n  try {\n    const jobs = await adapter(cfg);\n    const keysThisRun = new Set();\n    let kept = 0;\n    let viaDesc = 0, descErrors = 0;\n    for (const j of jobs) {\n      if (!j || !j.id || !j.title) continue;\n      const key = `${co.company}|${j.id}`;\n      if (keysThisRun.has(key)) continue;\n      const c = classify(j);\n      let reason = '';\n      if (!c.keep) {\n        if (!c.descCandidate || seen.has(key)) continue;\n        // title is neutral: score the description (cached by key)\n        let hit = cache.desc[key];\n        if (!hit) {\n          if (descFetches >= SETTINGS.maxDescFetchPerRun && !(j.description && j.description.length > 200)) continue;\n          try {\n            if (!(j.description && j.description.length > 200)) descFetches++;\n            const sc = scoreDescription(await getDescription(j));\n            hit = cache.desc[key] = { s: sc.score, h: sc.hits, p: sc.pass, t: Date.now() };\n          } catch (e) { descErrors++; continue; }\n        }\n        if (!hit.p) continue;\n        reason = `via la description : ${hit.h.join(', ')}`;\n        viaDesc++;\n      }\n      keysThisRun.add(key);\n      kept++;\n      if (seen.has(key)) continue;\n      newJobs.push({ _type: 'job', key, company: co.company, title: j.title, location: j.location || '', url: j.url || co.careers_url || '', posted: j.posted ? String(j.posted) : '', first_seen: now, reason });\n    }\n    health.push({ company: co.company, ok: true, raw: jobs.length, kept, viaDesc, descErrors, error: '' });\n  } catch (e) {\n    health.push({ company: co.company, ok: false, raw: 0, kept: 0, error: String((e && (e.message || e.description)) || e).slice(0, 200) });\n  }\n}\n\nconst problems = health.filter(h => !h.ok || h.raw === 0);\nreturn [\n  ...newJobs.map(j => ({ json: j })),\n  { json: { _type: 'summary', seedMode, newCount: newJobs.length, checked: companies.length, descFetches, health, problems } },\n];\n"
+      },
+      "id": "9a1c0b87-2f40-4b08-9692-39303d827645",
+      "name": "Fetch, filter & dedupe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build one digest email. Returns no item when there is nothing to send.\nconst all = $input.all().map(i => i.json);\nconst jobs = all.filter(j => j._type === 'job');\nconst summary = all.find(j => j._type === 'summary') || { problems: [], health: [], seedMode: false };\nconst problems = summary.problems || [];\n\n// health-only alerts: once a day, on the morning run\nconst parisHour = $now.setZone('Europe/Paris').hour;\nconst morningRun = parisHour >= 6 && parisHour < 12;\n\nconst EMAIL_ON_FIRST_RUN = true;   // first run = current offers (\"état initial\")\nconst sendJobs = jobs.length > 0 && (!summary.seedMode || EMAIL_ON_FIRST_RUN);\nconst sendHealth = problems.length > 0 && (sendJobs || morningRun);\nif (!sendJobs && !sendHealth) return [];\n\nconst esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\nconst byCompany = {};\nfor (const j of jobs) (byCompany[j.company] = byCompany[j.company] || []).push(j);\n\nlet html = `<div style=\"font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#1f2937;max-width:720px\">`;\nif (sendJobs) {\n  html += summary.seedMode\n    ? `<h2 style=\"margin:0 0 4px\">${jobs.length} offre${jobs.length > 1 ? 's' : ''} de stage Data / BI en cours — Lyon</h2><p style=\"margin:0 0 8px\">Premier passage : voici l'état actuel. Les prochains emails ne contiendront que les nouvelles offres.</p>`\n    : `<h2 style=\"margin:0 0 4px\">${jobs.length} nouvelle${jobs.length > 1 ? 's' : ''} offre${jobs.length > 1 ? 's' : ''} de stage Data / BI — Lyon</h2>`;\n  html += `<p style=\"margin:0 0 16px;color:#6b7280\">Sources : sites carrières officiels des entreprises suivies.</p>`;\n  for (const [company, list] of Object.entries(byCompany)) {\n    html += `<h3 style=\"margin:18px 0 6px;border-bottom:1px solid #e5e7eb;padding-bottom:4px\">${esc(company)} <span style=\"color:#6b7280;font-weight:normal\">(${list.length})</span></h3><ul style=\"padding-left:18px;margin:0\">`;\n    for (const j of list) {\n      html += `<li style=\"margin:0 0 8px\"><a href=\"${esc(j.url)}\" style=\"color:#1d4ed8;font-weight:bold;text-decoration:none\">${esc(j.title)}</a><br><span style=\"color:#6b7280\">${esc(j.location)}${j.posted ? ' · ' + esc(String(j.posted).slice(0, 10)) : ''}</span>${j.reason ? `<br><span style=\"color:#047857;font-size:12px\">✓ ${esc(j.reason)}</span>` : ''}</li>`;\n    }\n    html += `</ul>`;\n  }\n}\nif (problems.length) {\n  html += `<h3 style=\"margin:24px 0 6px;color:#b45309\">Sources à vérifier (${problems.length})</h3><ul style=\"padding-left:18px;margin:0;color:#6b7280\">`;\n  for (const p of problems) html += `<li>${esc(p.company)} — ${p.ok ? '0 offre lue (le site a peut-être changé)' : esc(p.error)}</li>`;\n  html += `</ul>`;\n}\nhtml += `<p style=\"margin-top:24px;color:#9ca3af;font-size:12px\">${summary.checked || 0} entreprises vérifiées · career-radar</p></div>`;\n\nconst subject = sendJobs && summary.seedMode\n  ? `📋 Veille stages Data/BI Lyon activée — ${jobs.length} offre${jobs.length > 1 ? 's' : ''} en cours`\n  : sendJobs\n  ? `🔔 ${jobs.length} nouveau${jobs.length > 1 ? 'x' : ''} stage${jobs.length > 1 ? 's' : ''} Data/BI à Lyon`\n  : `⚠️ Veille stages : ${problems.length} source${problems.length > 1 ? 's' : ''} à vérifier`;\nreturn [{ json: { subject, html } }];\n"
+      },
+      "id": "2281c5b9-cb10-41d8-b5cc-cc348672b0ac",
+      "name": "Build digest email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "YOUR_EMAIL@example.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "ada15614-2ab9-4539-a65c-7b668996af43",
+      "name": "Send Gmail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        0
+      ],
+      "webhookId": "149dbdd4-f93d-4d4c-8075-a0e4de7c9505"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Rows to append to the seen_jobs sheet (one per new job)\nreturn $input.all()\n  .map(i => i.json)\n  .filter(j => j._type === 'job')\n  .map(j => ({ json: { key: j.key, company: j.company, title: j.title, location: j.location, url: j.url, posted: j.posted, first_seen: j.first_seen } }));\n"
+      },
+      "id": "0edf5323-6128-4fd3-a561-348355294e53",
+      "name": "Rows to save",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "seen_jobs"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "key",
+              "displayName": "key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "title",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "location",
+              "displayName": "location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "url",
+              "displayName": "url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "posted",
+              "displayName": "posted",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "first_seen",
+              "displayName": "first_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "id": "6e86c921-70fb-4b84-8b90-54eb23a3fb55",
+      "name": "Append to seen_jobs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1200,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## career-radar\nRuns every 6 h (01:00, 07:00, 13:00, 19:00 Europe/Paris).\n\n**Add a company**: one row in the `companies` sheet (company, ats, config JSON, active). No workflow change if its career site uses a supported `ats`.\n\n**Keywords, area, scoring**: `SETTINGS` block at the top of *Fetch, filter & dedupe*.\n\n**Memory**: `seen_jobs` sheet — delete a row to receive that offer again.",
+        "height": 360,
+        "width": 520,
+        "color": 5
+      },
+      "id": "286e6a7e-ce67-4347-9bbc-7997463ecc4c",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -420
+      ]
+    }
+  ],
+  "connections": {
+    "Every 6 hours": {
+      "main": [
+        [
+          {
+            "node": "Read companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Read companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read companies": {
+      "main": [
+        [
+          {
+            "node": "Read seen_jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read seen_jobs": {
+      "main": [
+        [
+          {
+            "node": "Fetch, filter & dedupe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch, filter & dedupe": {
+      "main": [
+        [
+          {
+            "node": "Build digest email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Rows to save",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build digest email": {
+      "main": [
+        [
+          {
+            "node": "Send Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rows to save": {
+      "main": [
+        [
+          {
+            "node": "Append to seen_jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Paris",
+    "saveManualExecutions": true
+  },
+  "pinData": {}
+}
